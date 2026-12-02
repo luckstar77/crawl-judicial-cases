@@ -13,7 +13,8 @@ import * as path from 'path';
 import * as knex from '../db/knex';
 import { createKnexJudgmentStore } from '../db/knex-judgment-store';
 import { buildMysqlConfig } from '../db/mysql-config';
-import { createAxiosHttpClient, sleep } from '../judicial/http';
+import { createHttpClient } from '../judicial/create-http-client';
+import { sleep } from '../judicial/http';
 import { readArchiveDocuments } from '../judicial/monthly-archive';
 import { createOpenDataClient } from '../judicial/open-data';
 import { assertKnownArgs, hasFlag, parseMonths } from '../sync/cli-options';
@@ -55,7 +56,7 @@ const createWorkspace = async (month: string): Promise<MonthWorkspace> => {
     const months = parseMonths(argv);
     const dryRun = hasFlag(argv, 'dry-run');
     const openData = createOpenDataClient({
-        http: createAxiosHttpClient(),
+        http: createHttpClient(),
         credentials: { memberAccount: requireEnv('JUDICIAL_ACCOUNT'), pwd: requireEnv('JUDICIAL_PWD') },
         sleep,
     });

@@ -27,6 +27,12 @@ beforeAll(async () => {
                 );
                 return;
             }
+            if (request.url === '/redirect') {
+                response.statusCode = 302;
+                response.setHeader('Location', '/file');
+                response.end();
+                return;
+            }
             if (request.url === '/file') {
                 response.end('刪除日期,裁判ID\r\n');
                 return;
@@ -88,6 +94,19 @@ describe('createAxiosHttpClient', () => {
         expect((error as NetworkError).code).toBe('ECONNREFUSED');
         expect(JSON.stringify(error)).not.toMatch(/secret/);
         expect(String((error as Error).stack)).not.toMatch(/secret/);
+    });
+
+    it('should follow redirects by default and refuse them when told to', async () => {
+        const followed = path.join(tempDir, 'followed.csv');
+
+        await client.download(`${baseUrl}/redirect`, followed);
+
+        expect(await fs.promises.readFile(followed, 'utf8')).toBe('刪除日期,裁判ID\r\n');
+        const error = await createAxiosHttpClient({ maxRedirects: 0 })
+            .download(`${baseUrl}/redirect`, path.join(tempDir, 'refused.csv'))
+            .catch((caught: unknown) => caught);
+        expect(error).toBeInstanceOf(HttpStatusError);
+        expect((error as HttpStatusError).status).toBe(302);
     });
 
     it('should wrap a download write failure', async () => {
