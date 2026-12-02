@@ -154,12 +154,15 @@ npm run sync:monthly -- --month=202609 --dry-run   # 不寫入資料庫
 
 ### 部署（Ubuntu 主機）
 
-主機必須在台灣。司法院的資料開放平臺（`opendata.judicial.gov.tw`）與裁判書開放 API（`data.judicial.gov.tw`）擋境外 IP：2026-11-27 實測，從 AWS 東京（ap-northeast-1）連線會逾時，從 AWS 台北（ap-east-2）可以正常連線。部署前先在主機上確認：
+連司法院的請求必須從台灣發出。司法院的資料開放平臺（`opendata.judicial.gov.tw`）與裁判書開放 API（`data.judicial.gov.tw`）擋境外 IP：2026-11-27 實測，從 AWS 東京（ap-northeast-1）連線會逾時，從 AWS 台北（ap-east-2）可以正常連線。
+
+主機在台灣時直接連線，部署前先在主機上確認：
 
 ```bash
 curl -sS -o /dev/null -m 20 -w '%{http_code}\n' https://opendata.judicial.gov.tw/data/api/rest/categories/051/resources   # 應為 200
 ```
 
+主機不在台灣時，改由 AWS 台北的轉送函式發出請求，見「主機不在台灣時：經由台北的轉送函式」。
 
 ```bash
 git clone https://github.com/luckstar77/crawl-judicial-cases.git
@@ -213,11 +216,47 @@ nohup ./scripts/cron-job.sh sync-monthly-backfill sync:monthly -- --from=200001 
 
 2026-11-27 補齊 200001–202211 的 275 個月，約 4 小時 20 分，沒有失敗。一個月約 1 分鐘，越近的月份越大：2022 年每個月約 5～6 萬筆候選、180 筆左右租賃糾紛。每年的租賃糾紛判決從 2001 年約 800 筆，逐年增加到 2022 年約 2,000 筆。這段期間主機（2 GB 記憶體）沒有發生記憶體不足。
 
+### 主機不在台灣時：經由台北的轉送函式
+
+在 `.env` 設定 `JUDICIAL_PROXY_FUNCTION` 後，三個同步工作連司法院的請求都交給 AWS 台北（ap-east-2）的 Lambda 函式 `judicial-proxy`，由它從台北發出去再把結果傳回。資料庫、排程與其他流程都不變；沒有設定時維持直接連線。函式在 `proxy-lambda/lambda_function.py`，用戶端在 `src/judicial/http-lambda-proxy.ts`。
+
+- 函式只轉送到上述兩個主機的指定路徑（`ALLOWED_PATHS`），只用 https，不跟隨轉址，也不記錄標頭與內容。司法院新增端點時，要先把路徑加進 `ALLOWED_PATHS` 再重新部署，否則會被拒絕（`ProxyRejectedError`）。
+- 函式沒有對外網址，也沒有資源政策：只有帶 `lambda:InvokeFunction` 權限的 IAM 身分能呼叫。主機用執行個體角色的臨時憑證，不需要存取金鑰。
+- 檔案下載（刪除清單 CSV、每月 RAR）會先存到同區的 S3 bucket，再以 2 分鐘內有效的網址下載：Lambda 單次回傳上限是 6 MB，而司法院的下載不支援 Range（2026-12-02 實測，帶 `Range` 標頭仍回傳整個檔案）。bucket 不公開，物件由生命週期規則隔天刪除。
+
+部署或更新函式（可重複執行）：
+
+```bash
+scripts/deploy-judicial-proxy.sh
+```
+
+腳本會建立或更新函式、它的執行角色、暫存用的 bucket，以及主機用的角色與執行個體設定檔 `judicial-proxy-invoker`（只能呼叫這個函式）；最後實際轉送一次，並確認不在清單上的網址會被拒絕。
+
+主機端的設定：
+
+```bash
+# 1. 把執行個體設定檔掛到主機，並要求 IMDSv2（在有 AWS 管理權限的電腦上執行）
+aws ec2 associate-iam-instance-profile --region <主機所在區域> --instance-id <i-...> --iam-instance-profile Name=judicial-proxy-invoker
+aws ec2 modify-instance-metadata-options --region <主機所在區域> --instance-id <i-...> --http-tokens required --http-endpoint enabled
+
+# 2. 在主機的 .env 加上
+JUDICIAL_PROXY_FUNCTION=judicial-proxy
+
+# 3. 在主機上確認：會經由轉送函式下載刪除清單，但不修改資料庫
+npm run sync:delete-infor -- --dry-run
+```
+
+2026-12-02 從本機經轉送函式實測：資源清單與直接連線的結果相同；刪除清單 CSV 與 202609 的 RAR（260 MB，約 37 秒）下載後與直接下載的檔案 SHA-256 相同；函式記憶體峰值 105 MB（配置 256 MB）。裁判書開放 API 只測了服務時間外的 `Auth`，回應與直接連線相同；每日同步的完整流程還沒有在服務時間內經轉送函式跑過。
+
+費用：每日同步約 2,800 次呼叫、每次約 3.3 秒，一個月約 7 萬 GB-秒，在 Lambda 每月 40 萬 GB-秒的免費額度內。台北傳回主機的資料按跨區流量計費，每月的 RAR 約 3 GB。
+
 ## 環境變數
 
 | 變數 | 預設 | 說明 |
 |---|---|---|
 | `JUDICIAL_ACCOUNT`、`JUDICIAL_PWD` | — | 司法院資料開放平臺帳密（同步工作必填；裁判書開放 API 也使用同一組） |
+| `JUDICIAL_PROXY_FUNCTION` | 未設定（直接連線） | 轉送函式的名稱，例如 `judicial-proxy`。主機不在台灣時設定，見「主機不在台灣時：經由台北的轉送函式」 |
+| `JUDICIAL_PROXY_REGION` | `ap-east-2` | 轉送函式所在的 AWS 區域 |
 | `MYSQL_HOST`、`MYSQL_PORT`、`MYSQL_USER`、`MYSQL_PASSWORD`、`MYSQL_DATABASE` | `127.0.0.1`、`3306`、`root`、空字串、`rental` | MySQL 連線 |
 
 ## 測試
@@ -227,6 +266,7 @@ npm test                # 單元測試
 npm run test:coverage   # 覆蓋率（判斷規則、欄位擷取、重新檢查與同步工作），低於 80% 會失敗
 npm run typecheck
 npm run lint
+python3 -m unittest discover -b -s proxy-lambda -p 'test_*.py'   # 轉送函式（只用標準函式庫）
 ```
 
 `src/db/knex-judgment-store.test.ts` 預設只用記憶體 SQLite。設定 `MYSQL_TEST_DATABASE` 時，會再以正式環境的資料表定義在 MySQL 上跑一次。測試會刪除並重建資料表，所以資料庫名稱必須以 `_test` 結尾：
@@ -240,7 +280,7 @@ MYSQL_TEST_DATABASE=crawl_test MYSQL_TEST_PORT=33307 npm test
 
 ### CI
 
-GitHub Actions（`.github/workflows/ci.yml`）會在 push 到 master 和每個 pull request 時，以 Node 22 執行 lint、`shellcheck scripts/*.sh`、typecheck，並帶著 MySQL 8.0 service 跑覆蓋率測試。
+GitHub Actions（`.github/workflows/ci.yml`）會在 push 到 master 和每個 pull request 時，以 Node 22 執行 lint、`shellcheck scripts/*.sh`、typecheck，帶著 MySQL 8.0 service 跑覆蓋率測試，並以 Python 跑轉送函式的單元測試。
 
 ## 參考第三方 API
 - 指定主題分類代碼取得資料源清單 GET https://opendata.judicial.gov.tw/data/api/rest/categories/051/resources
