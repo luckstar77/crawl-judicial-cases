@@ -8,7 +8,8 @@ dotenv.config();
 import * as knex from '../db/knex';
 import { createKnexJudgmentStore } from '../db/knex-judgment-store';
 import { buildMysqlConfig } from '../db/mysql-config';
-import { createAxiosHttpClient, sleep } from '../judicial/http';
+import { createHttpClient } from '../judicial/create-http-client';
+import { sleep } from '../judicial/http';
 import { createJudgmentApi } from '../judicial/judgment-api';
 import { assertKnownArgs, hasFlag, parseDelayMs, readOption } from '../sync/cli-options';
 import { describeDailySyncProblem, runDailySync } from '../sync/daily-sync';
@@ -29,7 +30,7 @@ import { describeError } from '../utils/describe-error';
     const dryRun = hasFlag(argv, 'dry-run');
     const delayMs = parseDelayMs(readOption(argv, 'delay-ms'));
     const api = createJudgmentApi({
-        http: createAxiosHttpClient(),
+        http: createHttpClient(),
         credentials: { user: requireEnv('JUDICIAL_ACCOUNT'), password: requireEnv('JUDICIAL_PWD') },
         sleep,
     });

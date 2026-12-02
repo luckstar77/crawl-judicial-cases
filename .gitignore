@@ -8,3 +8,6 @@ reextract-report*.json
 
 # 同步工作的 cron 日誌（README 建議的路徑）
 logs/
+
+# 轉送函式（Python）的快取
+__pycache__/

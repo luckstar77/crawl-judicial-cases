@@ -7,7 +7,8 @@ dotenv.config();
 import * as knex from '../db/knex';
 import { createKnexJudgmentStore } from '../db/knex-judgment-store';
 import { buildMysqlConfig } from '../db/mysql-config';
-import { createAxiosHttpClient, sleep } from '../judicial/http';
+import { createHttpClient } from '../judicial/create-http-client';
+import { sleep } from '../judicial/http';
 import { createOpenDataClient } from '../judicial/open-data';
 import { assertKnownArgs, hasFlag } from '../sync/cli-options';
 import { downloadDeleteInforCsv } from '../sync/delete-infor-source';
@@ -20,7 +21,7 @@ import { describeError } from '../utils/describe-error';
     assertKnownArgs(argv, { flags: ['dry-run'], options: [] });
     const dryRun = hasFlag(argv, 'dry-run');
     const openData = createOpenDataClient({
-        http: createAxiosHttpClient(),
+        http: createHttpClient(),
         credentials: { memberAccount: requireEnv('JUDICIAL_ACCOUNT'), pwd: requireEnv('JUDICIAL_PWD') },
         sleep,
     });

@@ -96,35 +96,40 @@ const request = async (
     }
 };
 
-export const createAxiosHttpClient = (): HttpClient => ({
-    postJson: (url, body, headers = {}) =>
-        request(() =>
-            axios.post(url, body, {
-                headers: { 'Content-Type': 'application/json', ...headers },
-                timeout: REQUEST_TIMEOUT_MS,
-                validateStatus: () => true,
-            })
-        ),
-    getJson: (url, headers = {}) =>
-        request(() => axios.get(url, { headers, timeout: REQUEST_TIMEOUT_MS, validateStatus: () => true })),
-    download: async (url, destPath, headers = {}) => {
-        const response = await request(() =>
-            axios.get(url, {
-                headers,
-                responseType: 'stream',
-                timeout: DOWNLOAD_TIMEOUT_MS,
-                validateStatus: () => true,
-            })
-        );
-        const stream = response.data as NodeJS.ReadableStream;
-        if (!isSuccessStatus(response.status)) {
-            (stream as unknown as { destroy?: () => void }).destroy?.();
-            throw new HttpStatusError(response.status, url);
-        }
-        try {
-            await pipeline(stream, fs.createWriteStream(destPath));
-        } catch (error) {
-            throw toNetworkError(error);
-        }
-    },
-});
+export interface AxiosHttpClientOptions {
+    /** 最多跟隨幾次轉址；不指定時用 axios 的預設值。設為 0 時 3xx 會當成一般回應傳回 */
+    maxRedirects?: number;
+}
+
+export const createAxiosHttpClient = (options: AxiosHttpClientOptions = {}): HttpClient => {
+    const shared = {
+        validateStatus: () => true,
+        ...(options.maxRedirects === undefined ? {} : { maxRedirects: options.maxRedirects }),
+    };
+    return {
+        postJson: (url, body, headers = {}) =>
+            request(() =>
+                axios.post(url, body, {
+                    ...shared,
+                    headers: { 'Content-Type': 'application/json', ...headers },
+                    timeout: REQUEST_TIMEOUT_MS,
+                })
+            ),
+        getJson: (url, headers = {}) => request(() => axios.get(url, { ...shared, headers, timeout: REQUEST_TIMEOUT_MS })),
+        download: async (url, destPath, headers = {}) => {
+            const response = await request(() =>
+                axios.get(url, { ...shared, headers, responseType: 'stream', timeout: DOWNLOAD_TIMEOUT_MS })
+            );
+            const stream = response.data as NodeJS.ReadableStream;
+            if (!isSuccessStatus(response.status)) {
+                (stream as unknown as { destroy?: () => void }).destroy?.();
+                throw new HttpStatusError(response.status, url);
+            }
+            try {
+                await pipeline(stream, fs.createWriteStream(destPath));
+            } catch (error) {
+                throw toNetworkError(error);
+            }
+        },
+    };
+};
