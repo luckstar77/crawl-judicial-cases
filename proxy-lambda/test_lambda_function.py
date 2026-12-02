@@ -5,6 +5,8 @@
 import http.server
 import io
 import json
+import pathlib
+import re
 import signal
 import threading
 import time
@@ -340,6 +342,16 @@ class DownloadActionTest(unittest.TestCase):
         self.assertNotIn("X-Amz-Signature", " ".join(str(call) for call in printed.call_args_list))
 
 
+DIRECT_CLIENT_SOURCE = pathlib.Path(__file__).resolve().parent.parent / "src" / "judicial" / "http.ts"
+
+
+def direct_request_timeout_seconds():
+    """直接連線的用戶端（src/judicial/http.ts）一般請求的逾時秒數。"""
+    source = DIRECT_CLIENT_SOURCE.read_text(encoding="utf-8")
+    milliseconds = re.search(r"^const REQUEST_TIMEOUT_MS = ([\d_]+);$", source, re.MULTILINE).group(1)
+    return int(milliseconds.replace("_", "")) / 1000
+
+
 class TimeLimitTest(unittest.TestCase):
     def test_cuts_off_an_upstream_that_never_answers(self):
         started = time.monotonic()
@@ -380,13 +392,15 @@ class TimeLimitTest(unittest.TestCase):
         self.assertIs(signal.getsignal(signal.SIGALRM), previous)
 
     def test_waits_for_a_slow_answer_as_long_as_a_direct_connection_would(self):
-        # 司法院忙碌時一筆 JDoc 會超過 30 秒才開始回應；直接連線等 60 秒，轉送也要等一樣久
+        # 直接連線的逾時（axios 的 timeout）是「連線多久沒有動靜就放棄」，沒有總時間上限。
+        # 轉送函式單次收發的逾時要一樣長；總時間限制只用來擋慢慢滴資料的回應，必須比它寬，
+        # 否則司法院忙碌時，快到逾時才開始回應的請求經轉送會失敗、直接連線卻會成功。
+        direct_seconds = direct_request_timeout_seconds()
         with mock.patch.object(proxy, "_open", return_value=FakeResponse(200, b"[]")) as opened:
             invoke({"action": "request", "method": "GET", "url": RESOURCES_URL})
 
-        socket_timeout = opened.call_args.args[4]
-        self.assertEqual(proxy.REQUEST_BUDGET_SECONDS, 60)
-        self.assertGreaterEqual(socket_timeout, proxy.REQUEST_BUDGET_SECONDS)
+        self.assertEqual(opened.call_args.args[4], direct_seconds)
+        self.assertGreater(proxy.REQUEST_BUDGET_SECONDS, direct_seconds)
 
     def test_leaves_a_margin_before_the_function_timeout(self):
         # 剩 5 秒時，可用的時間不超過 5 秒減去保留的緩衝
