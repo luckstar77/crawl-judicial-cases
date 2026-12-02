@@ -379,6 +379,15 @@ class TimeLimitTest(unittest.TestCase):
         self.assertEqual(signal.getitimer(signal.ITIMER_REAL)[0], 0)
         self.assertIs(signal.getsignal(signal.SIGALRM), previous)
 
+    def test_waits_for_a_slow_answer_as_long_as_a_direct_connection_would(self):
+        # 司法院忙碌時一筆 JDoc 會超過 30 秒才開始回應；直接連線等 60 秒，轉送也要等一樣久
+        with mock.patch.object(proxy, "_open", return_value=FakeResponse(200, b"[]")) as opened:
+            invoke({"action": "request", "method": "GET", "url": RESOURCES_URL})
+
+        socket_timeout = opened.call_args.args[4]
+        self.assertEqual(proxy.REQUEST_BUDGET_SECONDS, 60)
+        self.assertGreaterEqual(socket_timeout, proxy.REQUEST_BUDGET_SECONDS)
+
     def test_leaves_a_margin_before_the_function_timeout(self):
         # 剩 5 秒時，可用的時間不超過 5 秒減去保留的緩衝
         budget = proxy._budget_seconds(FakeContext(remaining_ms=5_000), 60)

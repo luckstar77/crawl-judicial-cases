@@ -47,7 +47,9 @@ MAX_DOWNLOAD_BYTES = 1024 * 1024 * 1024
 READ_CHUNK_BYTES = 64 * 1024
 MAX_LOGGED_TARGET_LENGTH = 200
 
-SOCKET_TIMEOUT_SECONDS = 30
+# 單次收發等多久：不能比一般請求的總時間短。司法院忙碌時一筆 JDoc 會超過 30 秒才開始回應，
+# 直接連線（src/judicial/http.ts 的 REQUEST_TIMEOUT_MS）等 60 秒，轉送要等一樣久才不會多出失敗。
+SOCKET_TIMEOUT_SECONDS = 60
 REQUEST_BUDGET_SECONDS = 60
 DOWNLOAD_BUDGET_SECONDS = 270
 # 在函式逾時前留時間回傳錯誤，而不是被 Lambda 直接中斷
